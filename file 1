@@ -1,0 +1,111 @@
+const express = require("express");
+const app = express();
+
+app.use(express.json());
+
+// ───────────────────────────────────────────── 
+// IN-MEMORY STATE
+// Updates whenever TradingView fires a webhook
+// ───────────────────────────────────────────── 
+let state = {
+  asiaHigh: null,
+  asiaLow: null,
+  londonHigh: null,
+  londonLow: null,
+  sessionHigh: null,
+  sessionLow: null,
+  vah: null,
+  val: null,
+  poc: null,
+  h1High: null,
+  h1Low: null,
+  h4High: null,
+  h4Low: null,
+  sweeps: [], // last 10 sweep events
+  bosSignals: [], // last 10 BOS signals
+  lastUpdate: null,
+};
+
+// ───────────────────────────────────────────── 
+// WEBHOOK ENDPOINT
+// TradingView alert message format (JSON):
+// {
+//   "type": "asiaHigh",
+//   "value": 21345.50,
+//   "secret": "YOUR_SECRET_HERE"
+// }
+// ───────────────────────────────────────────── 
+const SECRET = process.env.WEBHOOK_SECRET || "tjr2026";
+
+app.post("/webhook", (req, res) => {
+  const { type, value, secret, direction } = req.body;
+
+  if (secret !== SECRET) {
+    return res.status(401).json({ error: "Unauthorized" });
+  }
+
+  const validLevels = [
+    "asiaHigh",
+    "asiaLow",
+    "londonHigh",
+    "londonLow",
+    "sessionHigh",
+    "sessionLow",
+    "vah",
+    "val",
+    "poc",
+    "h1High",
+    "h1Low",
+    "h4High",
+    "h4Low"
+  ];
+
+  if (validLevels.includes(type)) {
+    state[type] = parseFloat(value);
+    state.lastUpdate = new Date().toISOString();
+    console.log(`[${state.lastUpdate}] Updated ${type} = ${value}`);
+    return res.json({ ok: true, type, value });
+  }
+
+  // Sweep events
+  if (type === "sweep") {
+    const event = {
+      direction, // "bull" or "bear"
+      price: parseFloat(value),
+      time: new Date().toISOString()
+    };
+    state.sweeps.unshift(event);
+    state.sweeps = state.sweeps.slice(0, 10);
+    console.log(`[SWEEP] ${direction} @ ${value}`);
+    return res.json({ ok: true, event });
+  }
+
+  // BOS signals
+  if (type === "bos") {
+    const event = {
+      direction, // "bull" or "bear"
+      price: parseFloat(value),
+      time: new Date().toISOString()
+    };
+    state.bosSignals.unshift(event);
+    state.bosSignals = state.bosSignals.slice(0, 10);
+    console.log(`[BOS] ${direction} @ ${value}`);
+    return res.json({ ok: true, event });
+  }
+
+  return res.status(400).json({ error: "Unknown type: " + type });
+});
+
+// ───────────────────────────────────────────── 
+// DATA ENDPOINT — dashboard polls this
+// ───────────────────────────────────────────── 
+app.get("/levels", (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.json(state);
+});
+
+// Health check
+app.get("/", (req, res) => res.json({ status: "TJR Webhook Server running" }));
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`TJR server listening on port ${PORT}`));
